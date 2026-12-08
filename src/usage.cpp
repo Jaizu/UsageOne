@@ -74,14 +74,14 @@ static std::vector<wchar_t> CleanEnvironment() {
     return block;
 }
 
-static bool RunClaude(std::string* output, std::wstring* error) {
+// Runs `claude <args>` with no window and returns what it prints.
+static bool RunClaude(const std::wstring& args, std::string* output, std::wstring* error) {
     bool viaCmd = false;
     std::wstring exe = FindClaude(&viaCmd);
     if (exe.empty()) {
         *error = L"claude not found";
         return false;
     }
-    std::wstring args = L"-p /usage --output-format text --no-session-persistence";
     std::wstring app, cmd;
     if (viaCmd) {
         wchar_t comspec[MAX_PATH] = L"cmd.exe";
@@ -380,11 +380,24 @@ Plan ReadPlan() {
 
 // ---------------------------------------------------------------------------
 
+// Signed out, `/usage` prints only the local cost summary and no limits, which
+// looks like an API-key setup. `claude auth status` (JSON, no tokens spent)
+// tells the two apart.
+static bool SignedOut() {
+    std::string out;
+    std::wstring error;
+    if (!RunClaude(L"auth status", &out, &error)) return false;
+    std::string compact;
+    for (char c : out)
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') compact += c;
+    return compact.find("\"loggedIn\":false") != std::string::npos;
+}
+
 UsageData Probe() {
     UsageData d;
     std::string out;
     std::wstring error;
-    if (!RunClaude(&out, &error)) {
+    if (!RunClaude(L"-p /usage --output-format text --no-session-persistence", &out, &error)) {
         d.status = error == L"claude not found" ? UsageData::NoClaude : UsageData::Failed;
         d.detail = error;
     } else {
@@ -392,7 +405,13 @@ UsageData Probe() {
         std::wstring text(n, 0);
         MultiByteToWideChar(CP_UTF8, 0, out.data(), (int)out.size(), text.data(), n);
         d = Parse(text);
+        if (d.status == UsageData::NoLimits && SignedOut()) {
+            d.status = UsageData::NotLoggedIn;
+            d.detail = L"claude auth status: not logged in";
+        }
     }
+    // The log keeps the first line of what went wrong.
+    if (size_t eol = d.detail.find_first_of(L"\r\n"); eol != std::wstring::npos) d.detail.resize(eol);
     d.plan = ReadPlan();
     if (d.status == UsageData::Ok) d.fetchedAt = NowTicks();
     LOG(L"probe: status %d, %zu limits, plan '%s'%s%s", (int)d.status, d.limits.size(), d.plan.name.c_str(),

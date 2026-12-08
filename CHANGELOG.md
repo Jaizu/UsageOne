@@ -2,6 +2,11 @@
 
 All notable changes to UsageOne. Each version's section is used as the notes of its GitHub release, and UsageOne shows them in Settings when an update is available.
 
+## 1.0.1
+
+### Fixed
+- When Claude Code is signed out, the panel and the Stream Deck key now say so ("Sign in to Claude Code") instead of showing no data.
+
 ## 1.0.0
 
 ### New
